@@ -11,17 +11,31 @@ from openpyxl.formatting.rule import ColorScaleRule
 
 # --- Load API key ---
 load_dotenv()
-api_key = os.getenv("OPENAI_API_KEY")
-if not api_key:
-    raise ValueError("OPENAI_API_KEY not found in .env file")
 
-# Initialize OpenAI client
-client = OpenAI(api_key=api_key)
+_client = None
+
+
+def get_client():
+    """Lazily create the OpenAI client so `--help` works without a key."""
+    global _client
+    if _client is None:
+        api_key = os.getenv("OPENAI_API_KEY")
+        if not api_key:
+            raise RuntimeError(
+                "OPENAI_API_KEY not found. Create a .env file with OPENAI_API_KEY=<your key> "
+                "or export it in your shell before running the evaluator."
+            )
+        _client = OpenAI(api_key=api_key)
+    return _client
+
 
 # --- Load rules ---
 def load_rules(path="rules.json"):
     with open(path, "r", encoding="utf-8") as f:
-        return json.load(f)
+        rules = json.load(f)
+    if not isinstance(rules, list) or not rules:
+        raise SystemExit(f"{path} must contain a non-empty JSON array of rule objects.")
+    return rules
 
 # --- Read DOCX ---
 def read_docx(path):
@@ -60,7 +74,7 @@ Respond in strict JSON format:
 }}
 """
     try:
-        response = client.chat.completions.create(
+        response = get_client().chat.completions.create(
             model="gpt-4o-mini",
             messages=[{"role": "user", "content": prompt}],
             temperature=0
@@ -120,7 +134,13 @@ def main(documents_folder="documents", rules_file="rules.json", output_file="eva
     rules = load_rules(rules_file)
     all_results = []
 
-    for filename in os.listdir(documents_folder):
+    if not os.path.isdir(documents_folder):
+        raise SystemExit(
+            f"Documents folder not found: {documents_folder!r}. "
+            "Create it and add .docx/.pdf files, or pass --documents <path>."
+        )
+
+    for filename in sorted(os.listdir(documents_folder)):
         if filename.lower().endswith((".docx", ".pdf")):
             file_path = os.path.join(documents_folder, filename)
             print(f"\n📝 Evaluating document: {filename}")
